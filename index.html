@@ -137,7 +137,11 @@ ol.steps b{color:var(--ink)}
 .interesse input::placeholder{color:inherit;opacity:.6}
 #msgPreview{background:rgba(0,0,0,.18);border-radius:18px;padding:20px 24px;max-width:640px;white-space:pre-wrap;margin:0 0 22px}
 .btn.light{background:#f7f1e2;color:#0e4f4a;border-color:#f7f1e2}
-#sendHint{margin-left:14px;font-weight:700;opacity:.85}
+.btn.light[disabled]{opacity:.6;cursor:wait;transform:none}
+#sendStatus{margin:18px 0 0;font-weight:700;max-width:640px}
+#sendStatus:empty{display:none}
+#sendStatus.ok{background:rgba(127,209,192,.22);border:1px solid rgba(127,209,192,.65);border-radius:14px;padding:14px 18px}
+#sendStatus.err{background:rgba(237,160,124,.2);border:1px solid rgba(237,160,124,.7);border-radius:14px;padding:14px 18px}
 
 /* faq */
 .faq details{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:6px 24px;margin-bottom:14px}
@@ -335,7 +339,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap}
   <div class="wrap">
     <p class="kicker">Blijf op de hoogte</p>
     <h2>Wil je erbij zijn als we starten?</h2>
-    <p class="lead">Kies waar je interesse in hebt en klik op Verstuur. Je e-mailprogramma opent met een bericht aan Louise al ingevuld — je hoeft het alleen nog te verzenden.</p>
+    <p class="lead">Kies waar je interesse in hebt, vul je gegevens in en klik op Verstuur. Je bericht gaat direct naar Louise — je hoeft geen e-mailprogramma te openen.</p>
 
     <div class="chips" id="interestChips" role="group" aria-label="Kies je interesses">
       <button type="button" aria-pressed="false">Hatha Yoga</button>
@@ -348,9 +352,12 @@ footer .wrap{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap}
     <label for="nameInput">Je naam (optioneel)</label>
     <input id="nameInput" type="text" placeholder="Bijv. Sanne" autocomplete="name">
 
+    <label for="emailInput">Je e-mailadres</label>
+    <input id="emailInput" type="email" placeholder="Bijv. sanne@voorbeeld.nl" autocomplete="email" required>
+
     <p id="msgPreview" aria-live="polite"></p>
-    <a class="btn light" id="sendBtn" href="mailto:louisevdb84@gmail.com?subject=Interesse%20in%20Studio%20Yoga%20en%20Coaching%20Alkmaar">Verstuur</a>
-    <span id="sendHint">Naar louisevdb84@gmail.com</span>
+    <button type="button" class="btn light" id="sendBtn">Verstuur</button>
+    <p id="sendStatus" role="status" aria-live="polite"></p>
   </div>
 </section>
 
@@ -451,15 +458,22 @@ breathBtn.addEventListener('click', function(){
   round(1);
 });
 
-// --- Interesse bericht ---
+// --- Interesse bericht: direct versturen vanuit de pagina ---
 var chips = document.querySelectorAll('#interestChips button');
 var nameInput = document.getElementById('nameInput');
+var emailInput = document.getElementById('emailInput');
 var preview = document.getElementById('msgPreview');
 var sendBtn = document.getElementById('sendBtn');
+var sendStatus = document.getElementById('sendStatus');
+var sending = false;
 
-function buildMessage(){
+function chosenInterests(){
   var chosen = [];
   chips.forEach(function(c){ if(c.getAttribute('aria-pressed') === 'true') chosen.push(c.textContent.trim()); });
+  return chosen;
+}
+function buildMessage(){
+  var chosen = chosenInterests();
   var name = nameInput.value.trim();
   var lines = ['Hoi Louise,'];
   if(chosen.length){
@@ -471,12 +485,10 @@ function buildMessage(){
   if(name) lines.push('Groetjes, ' + name);
   return lines.join('\n');
 }
-function refresh(){
-  var text = buildMessage();
-  preview.textContent = text;
-  sendBtn.href = 'mailto:louisevdb84@gmail.com'
-    + '?subject=' + encodeURIComponent('Interesse in Studio Yoga en Coaching Alkmaar')
-    + '&body=' + encodeURIComponent(text);
+function refresh(){ preview.textContent = buildMessage(); }
+function setStatus(text, kind){
+  sendStatus.textContent = text;
+  sendStatus.className = kind || '';
 }
 chips.forEach(function(c){
   c.addEventListener('click', function(){
@@ -486,6 +498,57 @@ chips.forEach(function(c){
 });
 nameInput.addEventListener('input', refresh);
 refresh();
+
+sendBtn.addEventListener('click', function(){
+  if(sending) return;
+  var email = emailInput.value.trim();
+  if(!email || !emailInput.checkValidity()){
+    setStatus('Vul een geldig e-mailadres in, dan kan Louise je bereiken.', 'err');
+    emailInput.focus();
+    return;
+  }
+  sending = true;
+  sendBtn.disabled = true;
+  sendBtn.textContent = 'Versturen…';
+  setStatus('', '');
+
+  fetch('https://formsubmit.co/ajax/louisevdb84@gmail.com', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    body: JSON.stringify({
+      name: nameInput.value.trim() || '(geen naam opgegeven)',
+      email: email,
+      _replyto: email,
+      _subject: 'Interesse in Studio Yoga en Coaching Alkmaar',
+      _template: 'table',
+      _captcha: 'false',
+      interesses: chosenInterests().join(', ') || '(geen specifieke keuze)',
+      bericht: buildMessage()
+    })
+  })
+  .then(function(res){ return res.json(); })
+  .then(function(data){
+    if(data && (data.success === 'true' || data.success === true)){
+      setStatus('Je bericht is verstuurd! Louise neemt contact met je op zodra de eerste lessen en specials gepland staan.', 'ok');
+      chips.forEach(function(c){ c.setAttribute('aria-pressed','false'); });
+      nameInput.value = '';
+      emailInput.value = '';
+      refresh();
+    } else if(data && data.message && /activat/i.test(data.message)){
+      setStatus('Je bericht is ontvangen, maar Louise moet het formulier nog één keer activeren via haar e-mail. Daarna wordt je bericht alsnog bezorgd.', 'err');
+    } else {
+      setStatus('Versturen lukte niet. Probeer het zo nog een keer.', 'err');
+    }
+  })
+  .catch(function(){
+    setStatus('Versturen lukte niet. Controleer je internetverbinding en probeer het opnieuw.', 'err');
+  })
+  .then(function(){
+    sending = false;
+    sendBtn.disabled = false;
+    sendBtn.textContent = 'Verstuur';
+  });
+});
 </script>
 </body>
 </html>
